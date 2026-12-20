@@ -12,6 +12,7 @@ import cartRouter from './routes/cartRoutes';
 import adminRouter from './routes/adminRoutes';
 import notificationRouter from './routes/notificationRoutes';
 import adminSeeder from './database/seeders/adminSeeder';
+
 const app = express();
 const PORT = process.env.PORT || 5000;
 const frontendUrl = process.env.FRONTEND_URL || "http://localhost:3000";
@@ -45,16 +46,23 @@ app.get('/', (req, res) => {
     res.send('Hello, World!');
 });
 
-app.use((req, res, next) => {
+// ضمان الاتصال بقاعدة البيانات مع كل طلب في بيئة Serverless
+app.use(async (req, res, next) => {
     if (!req.url.startsWith('/api')) {
         return next();
     }
 
     if (!isConnected) {
-        return res.status(503).json({
-            success: false,
-            message: "The service is temporarily unavailable due to database maintenance, Please try again later."
-        });
+        try {
+            await mongooseConnection();
+            await adminSeeder();
+        } catch (error) {
+            console.error("Database connection error:", error);
+            return res.status(503).json({
+                success: false,
+                message: "The service is temporarily unavailable due to database maintenance, Please try again later."
+            });
+        }
     }
     
     next();
@@ -67,23 +75,25 @@ app.use('/api/cart', cartRouter);
 app.use('/api/admin', adminRouter);
 app.use('/api/notifications', notificationRouter);
 
+// التشغيل المحلي فقط (أما على Vercel فيتم تصدير app مباشرة)
+if (!process.env.VERCEL) {
+    const appStart = async () => {
+        try {
+            await mongooseConnection();
+            await adminSeeder();
+            
+            const server = app.listen(PORT, () => {
+                console.log(`server is active in port ${PORT}`);
+            });
 
-const appStart = async () => {
-    try {
-        await mongooseConnection();
+            updateServer(server);
+        } catch (error) {
+            console.error("Failed to start application:", error);
+            process.exit(1);
+        }
+    };
 
-        await adminSeeder();
-        
-        const server = app.listen(PORT, () => {
-            console.log(`server is active in port ${PORT}`)
-        });
+    appStart();
+}
 
-        updateServer(server);
-
-    } catch (error) {
-        console.error("Failed to start application:", error);
-        process.exit(1);
-    }
-};
-
-appStart();
+export default app;
